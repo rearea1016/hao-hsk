@@ -679,11 +679,7 @@ function vMe() {
   <div class="card"><h3>복습 주기</h3>
     <div class="cap" style="margin-top:6px;line-height:1.7">· 단계: 1 → 2 → 3 → 5 → 8 → 14 → 30일, 그 뒤로는 기억률 92% 기준<br>· 단계마다 유형이 바뀌어요: 듣기 → 빈칸 → 쓰기 → 말하기 → 뜻<br>· 틀리면 다음 날 다시, 두 단계 아래로<br>· 자주 틀리는 단어는 간격이 최대 절반까지 줄어요</div>
   </div>
-  <div class="card"><h3>학습 알림</h3><div class="set-row"><span>매일 알림</span><b>오후 9:00</b></div><p class="cap">프로토타입에서는 동작하지 않아요</p></div>
-  <div class="card"><h3>테스트 도구</h3><div class="cap">현재 날짜(가상) · ${fmtDay(today())}</div>
-    <div class="row-btns" style="margin-top:14px"><button class="btn gray" data-act="skipDay">하루 뒤로 →</button><button class="btn gray" data-act="reset">처음부터</button></div>
-    <p class="cap" style="margin-top:10px">'하루 뒤로'를 누르면 다음 날 복습이 어떻게 나오는지 바로 볼 수 있어요</p>
-  </div>`;
+  `;
 }
 
 // ---------- views: 세션 ----------
@@ -952,11 +948,6 @@ const ACT = {
     delete stickers[el.dataset.v];
     try { localStorage.setItem(SKEY, JSON.stringify(stickers)); } catch (e) {}
     render(); toast('스티커를 뗐어요');
-  },
-  skipDay: () => { st.offset++; save(); render(); toast(`${fmtDay(today())}로 이동했어요`); },
-  reset: el => {
-    if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = '한 번 더 누르면 초기화'; return; }
-    st = fresh(); seed(); save(); tab = 'home'; render(); toast('처음 상태로 돌렸어요');
   },
 };
 document.addEventListener('click', e => {
