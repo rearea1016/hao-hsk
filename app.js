@@ -7,10 +7,13 @@ D.words.forEach(w => { W[w.id] = w; BYHZ[w.hz] = w; });
 D.grammar.forEach(g => (G[g.id] = g));
 D.shorts.forEach(s => (SH[s.id] = s));
 
-const KEY = 'hao10.v2';
+const KEY = 'hsk-badtz.v1';
 const DAY = 86400000;
-const HSK_NEW = { 2: 150, 3: 300, 4: 600 }; // HSK 2.0 급수별 신규 단어 수
-const TO_HSK4 = 1050;                       // 1급 이후 4급까지 새로 익힐 단어
+const HSK_NEW = { 2: 0, 3: 0, 4: 0 };       // 급수별 신규 단어 수 (데이터에서 셈)
+D.words.forEach(w => { if (w.lv >= 2) HSK_NEW[w.lv]++; });
+const TO_HSK4 = HSK_NEW[2] + HSK_NEW[3] + HSK_NEW[4]; // 1급 이후 4급까지 새로 익힐 단어
+const G_BY_LV = { 2: 0, 3: 0, 4: 0 };
+D.grammar.forEach(g => G_BY_LV[g.lv]++);
 // 에빙하우스식 복습 단계(일). 맞히면 한 단계 위로, 틀리면 두 단계 아래로.
 const LADDER = [1, 2, 3, 5, 8, 14, 30];
 // 단계가 오를수록 문제 유형이 바뀐다 (말해보카 방식): 듣기 → 빈칸 → 쓰기 → 말하기 → 뜻
@@ -29,7 +32,10 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const hl = (s, word) => s.replace(word, `<em>${word}</em>`);
+const parts = hz => hz.split(/…+|.../).filter(Boolean);
+// 예문에서 단어(짝 표현이면 각 부분)를 표시하거나 바꾼다
+const markWord = (s, hz, fn) => parts(hz).reduce((acc, p) => acc.replace(p, fn(p)), s);
+const hl = (s, word) => markWord(s, word, p => `<em>${p}</em>`);
 const hasWriter = () => !!window.HanziWriter;
 
 const ICONS = {
@@ -78,14 +84,23 @@ function toast(msg) {
   t.className = 'toast'; t.textContent = msg; phone.appendChild(t);
   setTimeout(() => t.remove(), 1800);
 }
+// 안드로이드 뒤로가기: 세션·시트를 열 때 기록을 하나 쌓아 두고, 뒤로가기는 그걸 닫게 한다 (앱이 꺼지지 않게)
+function pushNav(kind) { try { history.pushState({ hsk: kind }, ''); } catch (e) {} }
+function popNav(kind) { try { if (history.state?.hsk === kind) history.back(); } catch (e) {} }
 function openSheet(html) {
+  pushNav('sheet');
   closeSheet();
   const w = document.createElement('div');
   w.id = 'sheetWrap';
   w.innerHTML = `<div class="dim-bg" data-act="closeSheet"></div><div class="sheet">${html}</div>`;
   phone.appendChild(w);
 }
-function closeSheet() { document.getElementById('sheetWrap')?.remove(); }
+function closeSheet(fromNav) {
+  const el = document.getElementById('sheetWrap');
+  if (!el) return;
+  el.remove();
+  if (!fromNav) popNav('sheet');
+}
 
 // 숏폼 대사를 단어 단위로 자르기 (사전 기준 최장 일치)
 const DICT = {};
@@ -125,11 +140,13 @@ function stopAudio() { audioTok++; try { speechSynthesis.cancel(); } catch (e) {
 async function sayCloze(w, reveal) {
   stopAudio();
   if (reveal) return say(w.ex.hz);
-  const tok = audioTok, [a, b] = w.ex.hz.split(w.hz);
-  if (a) await say(a);
-  if (tok !== audioTok) return;
-  await sleep(700);
-  if (tok === audioTok && b) await say(b);
+  const tok = audioTok;
+  const segs = markWord(w.ex.hz, w.hz, () => ' ').split(' ');
+  for (let i = 0; i < segs.length; i++) {
+    if (tok !== audioTok) return;
+    if (segs[i]) await say(segs[i]);
+    if (i < segs.length - 1) { if (tok !== audioTok) return; await sleep(700); }
+  }
 }
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -187,7 +204,7 @@ function score(target, heard) {
 }
 
 // ---------- state ----------
-function fresh() { return { cards: {}, intro: {}, stars: {}, wrong: {}, days: {}, offset: 0, newPerDay: 3, shortIdx: 0 }; }
+function fresh() { return { cards: {}, intro: {}, stars: {}, wrong: {}, days: {}, offset: 0, newPerDay: 3, shortSeen: {} }; }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
 function load() {
   try { const raw = JSON.parse(localStorage.getItem(KEY)); if (raw && raw.cards) { st = Object.assign(fresh(), raw); return; } } catch (e) {}
@@ -200,12 +217,12 @@ function mkCard(kind, ref, due) {
   if (!st.cards[id]) st.cards[id] = { id, kind, ref, step: 0, due, s: null, d: null, last: null, reps: 0, lapses: 0, miss: 0, lg: null };
   return st.cards[id];
 }
-// HSK 1급은 이미 아는 상태로 시작 — 첫날부터 복습이 나오게 한다
+// HSK 1급은 이미 아는 상태로 시작 — 150개를 앞으로 7주에 고르게 나눠 하루 3~4개씩 가볍게 복습
 function seed() {
   const td = today();
-  D.words.filter(w => w.lv === 1).forEach((w, i) => {
-    st.intro['w:' + w.id] = td - 14;
-    Object.assign(mkCard('w', w.id, 0), { step: 2 + (i % 3), s: 5, d: 5, last: td - 5, reps: 3, lg: 3, due: td + (i < 5 ? 0 : i - 4) });
+  shuffle(D.words.filter(w => w.lv === 1)).forEach((w, i) => {
+    st.intro['w:' + w.id] = td - 30;
+    Object.assign(mkCard('w', w.id, 0), { step: 4 + (i % 2), s: 10, d: 5, last: td - 10, reps: 4, lg: 3, due: td + Math.floor(i / 3) });
   });
 }
 function introWord(id) {
@@ -264,6 +281,11 @@ function streak() {
   while (st.days[d]?.done) { n++; d--; }
   return n;
 }
+// 지금 배우는 급수 = 다음에 배울 단어의 급수 (최소 2급)
+function curLevel() {
+  const next = D.words.find(w => st.intro['w:' + w.id] == null);
+  return next ? Math.max(2, next.lv) : 4;
+}
 const dueCards = () => Object.values(st.cards).filter(c => c.due <= today())
   .sort((a, b) => (a.lg === 1 ? 0 : 1) - (b.lg === 1 ? 0 : 1) || a.due - b.due);
 
@@ -273,11 +295,19 @@ function plan() {
   // 복습이 밀리면 새 단어를 줄인다
   const nNew = due.length > 45 ? 0 : due.length > 30 ? 1 : st.newPerDay;
   const newWords = D.words.filter(w => st.intro['w:' + w.id] == null).slice(0, nNew);
-  // 문법은 이틀에 하나
+  const lv = curLevel();
+  // 문법은 단어 진도에 맞춰: 지금 급수의 단어를 배운 비율만큼 그 급수 문법을 연다 (하루 최대 1개)
   const gDays = Object.entries(st.intro).filter(([k]) => k.startsWith('g:')).map(([, d]) => d);
-  const gReady = !gDays.length || td - Math.max(...gDays) >= 2;
-  const grammar = gReady ? D.grammar.find(g => st.intro['g:' + g.id] == null) || null : null;
-  const shorts = [0, 1].map(i => D.shorts[(st.shortIdx + i) % D.shorts.length]);
+  let gTarget = 0;
+  for (let l = 2; l < lv; l++) gTarget += G_BY_LV[l];
+  const lvLearned = D.words.filter(w => w.lv === lv && st.intro['w:' + w.id] != null).length;
+  gTarget += Math.ceil((lvLearned + newWords.length) / Math.max(1, HSK_NEW[lv]) * G_BY_LV[lv]);
+  const grammar = gDays.length < gTarget && !gDays.includes(td)
+    ? D.grammar.find(g => st.intro['g:' + g.id] == null) || null : null;
+  // 숏폼은 지금 급수 이하에서 덜 본 것부터
+  const shorts = D.shorts.filter(s => s.lv <= lv)
+    .map(s => ({ s, k: (st.shortSeen[s.id] || 0) + Math.random() * 0.5 + (s.lv === lv ? 0 : 0.3) }))
+    .sort((a, b) => a.k - b.k).slice(0, 2).map(x => x.s);
   const fixed = newWords.length * (EST.newWord + EST.write) + (grammar ? EST.grammar : 0) + shorts.length * EST.short;
   // 남은 시간만큼 복습을 채운다 (최소 3분)
   let budget = Math.max(180, 600 - fixed);
@@ -336,7 +366,8 @@ function practiceSteps(keys, types, ph) {
 let S = null;
 function startSession(steps, practice) {
   if (!steps.length) return toast('지금은 복습할 게 없어요');
-  closeSheet();
+  closeSheet(true);
+  pushNav('session');
   S = { steps, i: 0, start: Date.now(), mark: Date.now(), ok: 0, n: 0, recOk: 0, recN: 0, newN: 0, practice: !!practice, q: null, done: null };
   S.hadRev = steps.some(s => s.rev);
   enterStep();
@@ -374,10 +405,15 @@ function enterStep() {
   else if (step.t === 'quiz' && S.q.type === 'listen') say(W[S.q.ref].hz);
   else if (step.t === 'short') playShort();
 }
+// 오답 보기: 비슷한 급수·길이의 단어, 이미 배운 단어 우선. 뜻이 겹치는 단어는 빼서 정답이 둘이 되지 않게
+const senses = x => x.ko.split(/[,，/]/).map(s => s.replace(/[()~·\s]/g, '')).filter(Boolean);
 function options(w, mode) {
   const f = x => (mode === 'ko' ? x.ko : x.hz);
-  const pool = shuffle(D.words.filter(x => x.id !== w.id && f(x) !== f(w)))
-    .sort((a, b) => Math.abs(f(a).length - f(w).length) - Math.abs(f(b).length - f(w).length));
+  const mine = new Set(senses(w));
+  const pool = shuffle(D.words.filter(x => x.id !== w.id && f(x) !== f(w) && Math.abs(x.lv - w.lv) <= 1
+      && !senses(x).some(s => mine.has(s)) && !(mode !== 'ko' && (w.hz.includes(x.hz) || x.hz.includes(w.hz)))))
+    .sort((a, b) => (st.intro['w:' + b.id] != null) - (st.intro['w:' + a.id] != null)
+      || Math.abs(f(a).length - f(w).length) - Math.abs(f(b).length - f(w).length));
   return shuffle([w, ...pool.slice(0, 3)]).map(x => ({
     id: x.id, hz: x.hz, label: f(x),
     sub: mode === 'ko' ? `${x.hz} · ${x.py}` : `${x.py} · ${x.ko}`,
@@ -403,6 +439,7 @@ function resolve(correct) {
   q.praise = correct ? ['정답이에요!', '좋아요!', '완벽해요!'][Math.floor(Math.random() * 3)] : '다시 나올 거예요';
   const card = st.cards[step.id];
   if (!step.practice) { S.n++; if (correct) S.ok++; }
+  try { navigator.vibrate?.(correct ? 12 : [30, 50, 30]); } catch (e) {}
   // 오늘 처음 배운 카드는 채점하지 않음(내일 1단계 복습), 복습 카드만 단계 이동
   if (!S.practice && !step.practice && !step.fresh) {
     const ms = Date.now() - q.t0;
@@ -431,7 +468,7 @@ function finish() {
   stopAudio();
   const sec = Math.round((Date.now() - S.start) / 1000);
   recordDay(true);
-  if (!S.practice && S.steps.some(s => s.t === 'short')) { st.shortIdx = (st.shortIdx + 2) % D.shorts.length; save(); }
+  if (!S.practice) { S.steps.filter(s => s.t === 'short').forEach(s => { st.shortSeen[s.sid] = (st.shortSeen[s.sid] || 0) + 1; }); save(); }
   S.done = { sec: Math.min(sec, 900), acc: S.n ? Math.round(S.ok / S.n * 100) : 100, newN: S.newN, streak: streak() };
   render();
 }
@@ -440,9 +477,12 @@ function finish() {
 function mountWriter() {
   const q = S.q, row = app.querySelector('.hw-row');
   if (!row || !hasWriter()) return;
-  const chars = [...W[q.ref].hz], size = chars.length > 1 ? 156 : 220;
+  // 칸 크기는 화면 너비에 맞춘다 (S24 같은 360px 폭에서도 한 줄에 들어가게)
+  const chars = [...parts(W[q.ref].hz).join('')], gap = 10;
+  const size = Math.floor(Math.min(220, (row.clientWidth - gap * (chars.length - 1)) / chars.length));
+  [...row.children].forEach(b => { b.style.width = b.style.height = size + 'px'; });
   q.writers = chars.map((ch, i) => HanziWriter.create(row.children[i], ch, {
-    width: size, height: size, padding: 8,
+    width: size - 4, height: size - 4, padding: 8,
     showCharacter: false, showOutline: q.guided,
     strokeColor: '#111', radicalColor: '#D9A400', outlineColor: '#E3E3E3',
     drawingColor: '#111', drawingWidth: 9, highlightColor: '#F5C842',
@@ -656,7 +696,7 @@ function vProg() {
   <div class="card"><h3>급수별 진도</h3>
     <div class="lv-row done"><div class="lv-h"><b>HSK 1급</b><span>취득 완료 ✓</span></div></div>
     ${[2, 3, 4].map(lvRow).join('')}
-    <p class="cap" style="margin-top:14px">프로토타입에는 2급 단어 18개만 들어 있어요</p>
+    <p class="cap" style="margin-top:14px">지금 ${curLevel()}급 단어를 배우고 있어요 · 문법은 단어 진도에 맞춰 열려요</p>
   </div>
   <div class="card"><h3>기억 상태</h3><div class="cap">복습 단계 1·2·3·5·8·14·30일 · 틀리면 두 단계 내려가요</div>
     <div class="stack">${segs.map(([k, c]) => (cnt[k] ? `<i style="flex:${cnt[k]};background:${c}"></i>` : '')).join('')}</div>
@@ -742,7 +782,7 @@ function vQuiz() {
     <div class="q-label">들리는 단어를 고르세요</div>
     <button class="speaker" data-act="say" data-t="${w.hz}">${icon('spk', 42)}</button><div class="py" style="font-size:14px">눌러서 다시 듣기</div>${opts(true)}`, ''];
   if (q.type === 'cloze') {
-    const s = w.ex.hz.replace(w.hz, q.done ? `<em>${w.hz}</em>` : '<span class="blank"></span>');
+    const s = markWord(w.ex.hz, w.hz, p => (q.done ? `<em>${p}</em>` : '<span class="blank"></span>'));
     return [`
     <div class="q-label">빈칸에 들어갈 단어는?</div>
     <div class="sent-box big"><div class="sent-head"><span></span><button class="mini-play" data-act="sayCloze">${icon('spk', 16)} 문장 듣기</button></div>
@@ -766,13 +806,13 @@ function vQuiz() {
   return [body, foot];
 }
 function vWrite() {
-  const q = S.q, w = W[q.ref], chars = [...w.hz];
+  const q = S.q, w = W[q.ref], chars = [...parts(w.hz).join('')];
   const body = `
     <div class="q-label">${q.guided ? '획순을 보고 따라 써보세요' : '한자로 써보세요'}</div>
     <div class="ko-prompt" style="margin:18px 0 4px">${esc(w.ko)}</div>
     <div class="hint" style="display:flex;align-items:center;gap:8px">${w.py} ${spkBtn(w.hz, 18)}</div>
     ${q.done ? `<div class="big-zh" style="margin-top:12px">${w.hz}</div>` : `
-    <div class="hw-row">${chars.map(() => `<div class="hw-box ${chars.length > 1 ? 'two' : ''}"></div>`).join('')}</div>
+    <div class="hw-row">${chars.map(() => '<div class="hw-box"></div>').join('')}</div>
     <p class="cap center" style="margin-top:12px">노란 획은 부수예요 · 틀리게 그으면 획이 지워져요</p>`}`;
   const foot = `<div class="row-btns"><button class="btn gray" data-act="giveUp">모르겠어요</button><button class="btn gray" data-act="strokeHint">획순 보기</button></div>`;
   return [body, foot];
@@ -869,8 +909,8 @@ const ACT = {
   closeSheet: () => { closeSheet(); if (!S) render(); },
   next: () => { if (!S) return; S.i++; enterStep(); },
   prev: () => { if (!S || S.steps[S.i - 1]?.t !== 'short') return; S.i--; enterStep(); },
-  quit: () => { stopAudio(); recordDay(false); S = null; render(); },
-  home: () => { S = null; tab = 'home'; render(); },
+  quit: () => { endSession(); popNav('session'); },
+  home: () => { S = null; tab = 'home'; render(); popNav('session'); },
   pick: el => { if (S.q.done) return; S.q.picked = +el.dataset.i; resolve(S.q.opts[S.q.picked].id === S.q.ref); },
   tile: el => { const i = +el.dataset.i; if (S.q.done || S.q.placed.includes(i)) return; S.q.placed.push(i); render(); },
   untile: el => { if (S.q.done) return; S.q.placed.splice(+el.dataset.p, 1); render(); },
@@ -895,7 +935,7 @@ const ACT = {
       if (S?.q !== q) return;
       q.live = false;
       const w = W[q.ref];
-      if (alts.some(a => norm(a).includes(w.hz))) { q.heard = alts[0]; resolve(true); return; }
+      if (alts.some(a => parts(w.hz).every(p => norm(a).includes(p)))) { q.heard = alts[0]; resolve(true); return; }
       q.heard = alts[0] || '잘 안 들렸어요';
       q.tries = (q.tries || 0) + 1;
       render();
@@ -957,6 +997,14 @@ document.addEventListener('click', e => {
   if (f) { e.stopPropagation(); f(el, e); }
 });
 
+function endSession() {
+  if (!S) return;
+  stopAudio(); recordDay(false); S = null; render();
+}
+window.addEventListener('popstate', () => {
+  if (document.getElementById('sheetWrap')) { closeSheet(true); if (!S) render(); }
+  else if (S) endSession();
+});
 document.addEventListener('change', e => {
   const inp = e.target.closest('input[data-slot]');
   if (inp?.files?.[0]) saveSticker(inp.files[0], inp.dataset.slot);
