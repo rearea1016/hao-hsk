@@ -1,12 +1,12 @@
 {
-  "name": "하오 · 하루 10분 중국어",
-  "short_name": "하오",
+  "name": "HSK badtz",
+  "short_name": "HSK badtz",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#F2F4F6",
-  "theme_color": "#F2F4F6",
+  "background_color": "#E4E4E4",
+  "theme_color": "#E4E4E4",
   "lang": "ko",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },

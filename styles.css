@@ -275,3 +275,74 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .tip-pop.out { opacity: 0; transition: opacity .25s; }
 @keyframes popin { from { opacity: 0; transform: translate(-50%, calc(-100% + 6px)); } }
 .sh-heard { color: rgba(255, 255, 255, .6); }
+
+/* ---------- HSK badtz: 스티커북 테마 (검정 외곽선 + 노랑 포인트, 가끔 블랙 플레임) ---------- */
+:root { --coral: #111; --coral-press: #000; --coral-weak: #FFF1B8; --bg: #E4E4E4; --yellow: #F5C842; --ink: #111; }
+body { background: #CFCFCF; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(245, 200, 66, .7); } 100% { box-shadow: 0 0 0 22px rgba(245, 200, 66, 0); } }
+.h1 { font-weight: 900; }
+.card { border: 2.5px solid var(--ink); }
+.hero-card { position: relative; transform: rotate(-1deg); margin-top: 28px; }
+.grid2 .card:first-child { transform: rotate(1.5deg); }
+.grid2 .card:last-child { transform: rotate(-1.5deg); }
+.sc.wide { transform: rotate(.8deg); }
+.pill { border: 2px solid var(--ink); }
+.swirl { color: var(--ink); display: flex; }
+.btn { color: var(--yellow); border: 2.5px solid var(--ink); }
+.btn:active { background: #000; }
+.btn.gray { background: #fff; color: var(--ink); }
+.btn.green, .btn.red { color: #fff; border-color: var(--ink); }
+.btn:disabled { border-color: #C4C4C4; }
+.icon-btn { background: #fff; border: 2px solid var(--ink); color: var(--ink); }
+.chip { background: var(--ink); color: var(--yellow); }
+.chip.gray { background: #fff; color: var(--ink); border: 1.5px solid var(--ink); }
+.seg { background: #fff; border: 2px solid var(--ink); }
+.seg button.on { background: var(--ink); color: var(--yellow); }
+.seg.in { background: #F1F1F1; }
+.tabbar { border-top: 2.5px solid var(--ink); }
+.tabbar button.on { color: var(--ink); }
+.week .today span { box-shadow: inset 0 0 0 2.5px var(--ink); }
+.opt { border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); }
+.opt:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.opt.dim { box-shadow: none; border-color: #C4C4C4; }
+.opt.ok { box-shadow: 3px 3px 0 var(--green); }
+.opt.no { box-shadow: 3px 3px 0 var(--red); }
+.tile { border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--ink); }
+.sent-box { background: #F4F4F4; border: 2px solid var(--ink); }
+.sent-zh em, .fb-ex em { color: var(--ink); background: var(--yellow); border-radius: 4px; padding: 0 2px; }
+.speaker { border: 2.5px solid var(--ink); }
+.pattern { border: 2px solid var(--ink); color: var(--ink); }
+.mini-play { color: var(--ink); border: 1.5px solid var(--ink); }
+.sheet { border-top: 2.5px solid var(--ink); }
+.fb-ex { border: 1.5px solid var(--ink); }
+.hw-box { border-width: 2px; }
+.fc i { background: #BDBDBD; }
+.tip { border: 1.5px solid var(--ink); }
+.lv { border: 1.5px solid currentColor; }
+
+/* 스티커 (내가 넣은 이미지 또는 기본 장식) */
+.st-home { position: absolute; right: -6px; top: -44px; width: 84px; height: 84px; object-fit: contain; transform: rotate(8deg); filter: drop-shadow(0 0 0 #fff); }
+.st-home.deco { display: grid; place-items: center; color: var(--ink); width: 56px; height: 56px; top: -30px; right: 10px; }
+.fb-st { position: absolute; right: 18px; top: 12px; width: 68px; height: 68px; object-fit: contain; transform: rotate(6deg); }
+.st-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
+.st-cell { position: relative; }
+.st-slot { display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; }
+.st-slot span, .st-slot img { width: 100%; aspect-ratio: 1; border: 2px dashed #9E9E9E; border-radius: 14px; display: grid; place-items: center; font-size: 22px; color: #9E9E9E; object-fit: contain; background: #F4F4F4; }
+.st-slot img { border: 2px solid var(--ink); background: #fff; }
+.st-slot b { font-size: 12px; font-weight: 700; }
+.st-x { position: absolute; right: -6px; top: -6px; width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 12px; display: grid; place-items: center; }
+
+/* 블랙 플레임 순간: 숏폼 · 완료 화면 */
+.short { background: #121212; }
+.sh-flame { position: absolute; right: -18px; top: 70px; width: 96px; opacity: .55; pointer-events: none; }
+.sh-top i.on { background: var(--yellow); }
+.bub.b { background: rgba(245, 200, 66, .14); }
+.bub.b.on { background: var(--yellow); color: var(--ink); }
+.done-dark { background: #121212; color: #fff; }
+.done-dark .h1 { color: #fff; }
+.done-dark .done-n { color: var(--yellow); font-size: 22px; font-weight: 900; }
+.done-dark .stat { background: #1E1E1E; border: 1.5px solid #333; }
+.done-dark .stat span { color: #9E9E9E; }
+.done-dark .btn { background: var(--yellow); color: var(--ink); border-color: var(--yellow); }
+.done-st { width: 150px; height: 150px; object-fit: contain; animation: pop .6s cubic-bezier(.2, .9, .3, 1.3); }
+.done-flame { width: 90px; animation: pop .6s cubic-bezier(.2, .9, .3, 1.3); }

@@ -46,6 +46,31 @@ const ICONS = {
   replay: '<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
 };
 const icon = (n, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true">${ICONS[n]}</svg>`;
+const SWIRL = '<svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 20m-2 0a2 2 0 1 1 4 0a5 5 0 1 1-10 0a8 8 0 1 1 16 0a11 11 0 1 1-22 0a14 14 0 1 1 28 0" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>';
+const FLAME = cls => `<svg class="${cls}" viewBox="0 0 60 100" aria-hidden="true"><path d="M30 100C8 96 2 74 12 56c4 10 10 12 12 10C18 50 22 30 34 18c-4 14 4 22 8 26 2-8 0-14-2-20 14 10 22 34 14 54-4 12-12 20-24 22z" fill="#F5C842"/></svg>`;
+
+// 내 스티커: 사용자가 고른 이미지를 이 기기에만 저장해 화면 곳곳에 붙인다
+const SKEY = 'hsk-badtz.stickers';
+const SLOTS = [['home', '홈'], ['ok', '정답'], ['no', '오답'], ['done', '완료']];
+let stickers = {};
+try { stickers = JSON.parse(localStorage.getItem(SKEY)) || {}; } catch (e) {}
+const stickerImg = (slot, cls) => (stickers[slot] ? `<img class="${cls}" src="${stickers[slot]}" alt="">` : '');
+function saveSticker(file, slot) {
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onload = () => {
+    const s = Math.min(1, 360 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    stickers[slot] = c.toDataURL('image/webp', 0.85);
+    try { localStorage.setItem(SKEY, JSON.stringify(stickers)); toast('스티커를 붙였어요'); }
+    catch (e) { delete stickers[slot]; toast('저장 공간이 부족해요 · 더 작은 이미지를 골라주세요'); }
+    render();
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); toast('이미지를 열 수 없어요'); };
+  img.src = url;
+}
 
 function toast(msg) {
   phone.querySelector('.toast')?.remove();
@@ -419,8 +444,8 @@ function mountWriter() {
   q.writers = chars.map((ch, i) => HanziWriter.create(row.children[i], ch, {
     width: size, height: size, padding: 8,
     showCharacter: false, showOutline: q.guided,
-    strokeColor: '#191F28', radicalColor: '#FF5A4E', outlineColor: '#E3E6EA',
-    drawingColor: '#191F28', drawingWidth: 9, highlightColor: '#FF8A80',
+    strokeColor: '#111', radicalColor: '#D9A400', outlineColor: '#E3E3E3',
+    drawingColor: '#111', drawingWidth: 9, highlightColor: '#F5C842',
     strokeAnimationSpeed: 1.2, delayBetweenStrokes: 120,
     showHintAfterMisses: q.guided ? 2 : 3,
     onLoadCharDataError: () => { if (S?.q === q) toast('한자 데이터를 못 불러왔어요 · 건너뛰기를 눌러주세요'); },
@@ -518,9 +543,10 @@ function vHome() {
   }).join('');
   const learned = Object.keys(st.intro).filter(k => k.startsWith('w:')).length;
   return `
-  <div class="hd"><span></span><div class="pill">🔥 ${streak()}</div></div>
+  <div class="hd"><span class="swirl">${SWIRL}</span><div class="pill">♥ ${streak()}</div></div>
   <div class="h1">${done ? '오늘 공부 완료!<br>내일도 이어가요' : '오늘도 10분만<br>중국어 해볼까요?'}</div>
-  <div class="card">
+  <div class="card hero-card">
+    ${stickerImg('home', 'st-home') || `<span class="st-home deco">${icon('star', 34)}</span>`}
     <div class="cap">${fmtDay(td)}</div>
     <div class="hero">
       <div class="ring">
@@ -612,7 +638,7 @@ function vProg() {
   const cards = Object.values(st.cards);
   const cnt = { a: 0, b: 0, c: 0 };
   cards.forEach(c => { if (c.step < 3) cnt.a++; else if (c.step < 6) cnt.b++; else cnt.c++; });
-  const segs = [['a', '#FFB4AD', '학습중 (1~3일 단계)'], ['b', '#FF8076', '익숙 (5~14일)'], ['c', 'var(--coral)', '마스터 (30일+)']];
+  const segs = [['a', '#C4C4C4', '학습중 (1~3일 단계)'], ['b', '#F5C842', '익숙 (5~14일)'], ['c', '#111', '마스터 (30일+)']];
   const fc = [...Array(7)].map((_, k) => cards.filter(c => (k === 0 ? c.due <= td : c.due === td + k)).length);
   const mx = Math.max(1, ...fc);
   const learnedNew = Object.keys(st.intro).filter(k => k.startsWith('w:') && W[k.slice(2)].lv >= 2).length;
@@ -646,6 +672,9 @@ function vMe() {
   <div class="card"><h3>하루 새 단어</h3><div class="cap">적게 배우고 복습을 많이 할수록 오래 기억해요</div>
     <div class="seg in">${[3, 4, 5, 6].map(n => `<button class="${st.newPerDay === n ? 'on' : ''}" data-act="newPer" data-v="${n}">${n}개</button>`).join('')}</div>
     <div class="cap">→ 4급 단어까지 약 ${Math.round(TO_HSK4 / st.newPerDay / 30)}개월</div>
+  </div>
+  <div class="card"><h3>내 스티커</h3><div class="cap">좋아하는 캐릭터 이미지를 고르면 앱 곳곳에 붙어요. 이 기기에만 저장돼요. 배경이 투명한 PNG면 더 예뻐요.</div>
+    <div class="st-grid">${SLOTS.map(([k, l]) => `<div class="st-cell"><label class="st-slot">${stickers[k] ? `<img src="${stickers[k]}" alt="">` : '<span>+</span>'}<b>${l}</b><input type="file" accept="image/*" data-slot="${k}" hidden></label>${stickers[k] ? `<button class="st-x" data-act="rmSticker" data-v="${k}" aria-label="${l} 스티커 빼기">✕</button>` : ''}</div>`).join('')}</div>
   </div>
   <div class="card"><h3>복습 주기</h3>
     <div class="cap" style="margin-top:6px;line-height:1.7">· 단계: 1 → 2 → 3 → 5 → 8 → 14 → 30일, 그 뒤로는 기억률 92% 기준<br>· 단계마다 유형이 바뀌어요: 듣기 → 빈칸 → 쓰기 → 말하기 → 뜻<br>· 틀리면 다음 날 다시, 두 단계 아래로<br>· 자주 틀리는 단어는 간격이 최대 절반까지 줄어요</div>
@@ -748,7 +777,7 @@ function vWrite() {
     <div class="hint" style="display:flex;align-items:center;gap:8px">${w.py} ${spkBtn(w.hz, 18)}</div>
     ${q.done ? `<div class="big-zh" style="margin-top:12px">${w.hz}</div>` : `
     <div class="hw-row">${chars.map(() => `<div class="hw-box ${chars.length > 1 ? 'two' : ''}"></div>`).join('')}</div>
-    <p class="cap center" style="margin-top:12px">빨간 획은 부수예요 · 틀리게 그으면 획이 지워져요</p>`}`;
+    <p class="cap center" style="margin-top:12px">노란 획은 부수예요 · 틀리게 그으면 획이 지워져요</p>`}`;
   const foot = `<div class="row-btns"><button class="btn gray" data-act="giveUp">모르겠어요</button><button class="btn gray" data-act="strokeHint">획순 보기</button></div>`;
   return [body, foot];
 }
@@ -777,7 +806,7 @@ function vFeedback() {
       ${spkBtn(s)}${starBtn('g:' + g.id)}</div>
       <div class="fb-ex"><div class="fb-ex-main"><div class="zh">${g.pattern}</div></div></div>`;
   }
-  return `<div class="sheet fb"><div class="fb-title ${ok ? 'ok' : 'no'}">${icon(ok ? 'check' : 'oops', 26)} ${q.praise}</div>${ans}
+  return `<div class="sheet fb">${stickerImg(ok ? 'ok' : 'no', 'fb-st')}<div class="fb-title ${ok ? 'ok' : 'no'}">${icon(ok ? 'check' : 'oops', 26)} ${q.praise}</div>${ans}
     <button class="btn ${ok ? 'green' : 'red'}" data-act="next">계속하기</button></div>`;
 }
 function vShort(step) {
@@ -785,6 +814,7 @@ function vShort(step) {
   const all = S.steps.filter(x => x.t === 'short'), k = all.indexOf(step);
   const zh = hz => tokens(hz).map(t => (t.w ? `<span class="wd" data-act="shWord" data-w="${t.w}">${t.w}</span>` : t.t)).join('');
   return `<div class="short ${q.ko ? 'ko' : ''}">
+    ${FLAME('sh-flame')}
     <div class="sh-top">${all.map((_, i) => `<i class="${i <= k ? 'on' : ''}"></i>`).join('')}</div>
     <button class="sh-x" data-act="quit" aria-label="닫기">${icon('x')}</button>
     <div class="sh-scene">${esc(s.scene)}</div>
@@ -802,10 +832,10 @@ function vShort(step) {
 }
 function vDone() {
   const d = S.done, m = Math.floor(d.sec / 60), s = String(d.sec % 60).padStart(2, '0');
-  return `<div class="sess">
+  return `<div class="sess done-dark">
     <div class="done-wrap">
-      <div class="flame">${S.practice ? '⭐' : '🔥'}</div>
-      ${S.practice ? '' : `<div class="done-n">${d.streak}일 연속</div>`}
+      ${stickerImg('done', 'done-st') || FLAME('done-flame')}
+      ${S.practice ? '' : `<div class="done-n">♥ ${d.streak}일 연속</div>`}
       <div class="h1 center">${S.practice ? '연습 완료!' : '오늘 공부 완료!'}</div>
       <div class="stat-row">
         <div class="stat"><b>${m}:${s}</b><span>학습 시간</span></div>
@@ -918,6 +948,11 @@ const ACT = {
     el.classList.remove('live');
   },
   newPer: el => { st.newPerDay = +el.dataset.v; save(); render(); },
+  rmSticker: el => {
+    delete stickers[el.dataset.v];
+    try { localStorage.setItem(SKEY, JSON.stringify(stickers)); } catch (e) {}
+    render(); toast('스티커를 뗐어요');
+  },
   skipDay: () => { st.offset++; save(); render(); toast(`${fmtDay(today())}로 이동했어요`); },
   reset: el => {
     if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = '한 번 더 누르면 초기화'; return; }
@@ -929,6 +964,11 @@ document.addEventListener('click', e => {
   if (!el || el.disabled) return;
   const f = ACT[el.dataset.act];
   if (f) { e.stopPropagation(); f(el, e); }
+});
+
+document.addEventListener('change', e => {
+  const inp = e.target.closest('input[data-slot]');
+  if (inp?.files?.[0]) saveSticker(inp.files[0], inp.dataset.slot);
 });
 
 load();
