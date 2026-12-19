@@ -157,7 +157,7 @@ const canHear = () => !!(DICTATION || SR);
 // 클릭 핸들러에서 await 없이 바로 호출해야 한다 (dictation.start는 사용자 제스처 필요)
 function hear() {
   if (DICTATION) return hearDictation(DICTATION);
-  return new Promise((res, rej) => {
+  return askMic().then(() => new Promise((res, rej) => {
     if (!SR) return rej(new Error('unsupported'));
     const r = new SR();
     r.lang = 'zh-CN'; r.maxAlternatives = 3; r.interimResults = false;
@@ -166,7 +166,19 @@ function hear() {
     r.onerror = e => rej(new Error(e.error));
     r.onend = () => res(got);
     try { r.start(); } catch (e) { rej(e); }
-  });
+  }));
+}
+// 크롬은 음성 인식만으로는 허용 창을 안 띄울 때가 있어, 처음 한 번은 getUserMedia로 마이크 허용을 받는다
+let micOk = false;
+async function askMic() {
+  if (micOk || !navigator.mediaDevices?.getUserMedia) return;
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+    s.getTracks().forEach(t => t.stop());
+    micOk = true;
+  } catch (e) {
+    throw new Error(e.name === 'NotAllowedError' || e.name === 'SecurityError' ? 'not-allowed' : 'no-mic');
+  }
 }
 // 말을 멈추고 1.2초 지나면 자동으로 끝낸다 (최대 10초)
 function hearDictation(d) {
@@ -188,7 +200,12 @@ function hearDictation(d) {
 }
 function micError(e) {
   const m = e?.message;
-  if (m === 'not-allowed') return '마이크 권한이 꺼져 있어요 · 페이지 권한 메뉴에서 받아쓰기를 허용해 주세요';
+  if (m === 'not-allowed') return DICTATION ? '마이크 권한이 꺼져 있어요 · 페이지 권한 메뉴에서 받아쓰기를 허용해 주세요'
+    : matchMedia('(display-mode: standalone)').matches ? '마이크가 막혀 있어요 · 앱 아이콘 길게 누르기 → 앱 정보 → 권한에서 마이크를 허용해 주세요'
+    : '마이크가 막혀 있어요 · 주소창 왼쪽 아이콘 → 권한에서 마이크를 허용해 주세요';
+  if (m === 'no-mic') return '마이크를 찾지 못했어요 · 다른 앱이 마이크를 쓰고 있는지 확인해 주세요';
+  if (m === 'no-speech') return '잘 안 들렸어요 · 조금 더 크게 말해 볼까요?';
+  if (m === 'network') return '음성 인식은 인터넷이 필요해요 · 연결을 확인해 주세요';
   if (m === 'unavailable') return '이 환경에서는 중국어 받아쓰기가 안 돼요 · 정답 보기로 확인해요';
   if (m === 'dismissed') return '마이크 버튼을 한 번 더 눌러 허용해 주세요';
   if (m === 'rate_limited') return '잠시 뒤에 다시 눌러주세요';
