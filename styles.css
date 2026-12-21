@@ -251,7 +251,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .hint .icon-btn { width: 32px; height: 32px; border-radius: 10px; }
 
 /* 한자 쓰기 — 田자 격자 */
-.hw-row { display: flex; justify-content: center; gap: 10px; margin-top: 22px; }
+.hw-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 22px; }
 .hw-box { width: 220px; height: 220px; border-radius: 18px; border: 1.5px solid var(--line); position: relative; transition: border-color .2s;
   background:
     linear-gradient(to right, transparent calc(50% - .5px), #EEF0F3 calc(50% - .5px), #EEF0F3 calc(50% + .5px), transparent calc(50% + .5px)),

@@ -32,9 +32,9 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const parts = hz => hz.split(/…+|.../).filter(Boolean);
+const parts = hz => hz.split(/…+|\.\.\./).filter(Boolean);
 // 예문에서 단어(짝 표현이면 각 부분)를 표시하거나 바꾼다
-const markWord = (s, hz, fn) => parts(hz).reduce((acc, p) => acc.replace(p, fn(p)), s);
+const markWord = (s, hz, fn) => parts(hz).reduce((acc, p) => acc.split(p).join(fn(p)), s);
 const hl = (s, word) => markWord(s, word, p => `<em>${p}</em>`);
 const hasWriter = () => !!window.HanziWriter;
 
@@ -70,7 +70,7 @@ function saveSticker(file, slot) {
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     URL.revokeObjectURL(url);
     stickers[slot] = c.toDataURL('image/webp', 0.85);
-    try { localStorage.setItem(SKEY, JSON.stringify(stickers)); toast('스티커를 붙였어요'); }
+    try { localStorage.setItem(SKEY, JSON.stringify(stickers)); toast('스티커를 붙였어요'); syncWidget(); }
     catch (e) { delete stickers[slot]; toast('저장 공간이 부족해요 · 더 작은 이미지를 골라주세요'); }
     render();
   };
@@ -104,7 +104,8 @@ function closeSheet(fromNav) {
 
 // 숏폼 대사를 단어 단위로 자르기 (사전 기준 최장 일치)
 const DICT = {};
-D.words.forEach(w => (DICT[w.hz] = { py: w.py, ko: w.ko, wid: w.id }));
+// 같은 글자가 여러 단어면(还 hái/huán) 먼저 나오는 낮은 급수 뜻을 쓴다
+D.words.forEach(w => { if (!DICT[w.hz]) DICT[w.hz] = { py: w.py, ko: w.ko, wid: w.id }; });
 Object.entries(D.gloss).forEach(([hz, [py, ko]]) => { if (!DICT[hz]) DICT[hz] = { py, ko }; });
 function tokens(s) {
   const out = [];
@@ -122,7 +123,21 @@ function pickVoice() {
   try { const vs = speechSynthesis.getVoices(); voice = vs.find(v => /zh[-_]CN/i.test(v.lang)) || vs.find(v => /^zh/i.test(v.lang)) || null; } catch (e) {}
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+// 안드로이드 앱(WebView)에는 speechSynthesis가 없어 기기 TTS로 읽는다. 끝나면 네이티브가 __hskTtsDone(id)를 부른다
+const NATIVE = window.HSKAndroid || null;
+let ttsSeq = 0;
+const ttsWait = {};
+window.__hskTtsDone = id => ttsWait[id]?.();
+function sayNative(text, rate) {
+  return new Promise(res => {
+    const id = String(++ttsSeq);
+    let done = false; const fin = () => { if (!done) { done = true; delete ttsWait[id]; res(); } };
+    ttsWait[id] = fin; setTimeout(fin, 1500 + text.length * 450);
+    try { if (!NATIVE.speak(text, rate, id)) fin(); } catch (e) { fin(); }
+  });
+}
 function say(text, rate = 0.9) {
+  if (NATIVE) return sayNative(text, rate);
   return new Promise(res => {
     if (!('speechSynthesis' in window)) return res();
     try {
@@ -135,7 +150,7 @@ function say(text, rate = 0.9) {
     } catch (e) { res(); }
   });
 }
-function stopAudio() { audioTok++; try { speechSynthesis.cancel(); } catch (e) {} }
+function stopAudio() { audioTok++; try { NATIVE ? NATIVE.stopSpeak() : speechSynthesis.cancel(); } catch (e) {} }
 // 빈칸 문장 듣기: 정답 전에는 빈칸 자리를 쉬고 읽는다
 async function sayCloze(w, reveal) {
   stopAudio();
@@ -149,14 +164,16 @@ async function sayCloze(w, reveal) {
   }
 }
 
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+// 안드로이드 앱(WebView)의 웹 음성 인식은 늘 not-allowed로 실패해서, 앱에서는 기기 음성 인식만 쓴다
+const SR = NATIVE ? null : window.SpeechRecognition || window.webkitSpeechRecognition;
 // claude.ai 아티팩트 안에서는 브라우저 마이크가 막혀 있어 플랫폼 받아쓰기(dictation)를 쓴다
 let DICTATION = null;
 try { window.claude?.use?.('dictation').then(d => { DICTATION = d; }, () => {}); } catch (e) {}
-const canHear = () => !!(DICTATION || SR);
+const canHear = () => !!(DICTATION || NATIVE?.listen || SR);
 // 클릭 핸들러에서 await 없이 바로 호출해야 한다 (dictation.start는 사용자 제스처 필요)
 function hear() {
   if (DICTATION) return hearDictation(DICTATION);
+  if (NATIVE?.listen) return hearNative();
   return askMic().then(() => new Promise((res, rej) => {
     if (!SR) return rej(new Error('unsupported'));
     const r = new SR();
@@ -167,6 +184,18 @@ function hear() {
     r.onend = () => res(got);
     try { r.start(); } catch (e) { rej(e); }
   }));
+}
+// 앱: HSKAndroid.listen(id) → 네이티브가 __hskHeard(id, {err, alts})를 부른다
+let hearSeq = 0;
+const hearWait = {};
+window.__hskHeard = (id, r) => hearWait[id]?.(r);
+function hearNative() {
+  return new Promise((res, rej) => {
+    const id = 'h' + (++hearSeq);
+    const t = setTimeout(() => hearWait[id]?.({ err: 'error' }), 20000);
+    hearWait[id] = r => { clearTimeout(t); delete hearWait[id]; r.err ? rej(new Error(r.err)) : res(r.alts || []); };
+    try { NATIVE.listen(id); } catch (e) { hearWait[id]({ err: 'error' }); }
+  });
 }
 // 크롬은 음성 인식만으로는 허용 창을 안 띄울 때가 있어, 처음 한 번은 getUserMedia로 마이크 허용을 받는다
 let micOk = false;
@@ -200,6 +229,9 @@ function hearDictation(d) {
 }
 function micError(e) {
   const m = e?.message;
+  if (m === 'not-allowed' && NATIVE) return '마이크가 막혀 있어요 · 휴대폰 설정 → 애플리케이션 → HSK badtz → 권한에서 마이크를 허용해 주세요';
+  if (m === 'no-zh') return '휴대폰 음성 인식에 중국어가 없어요 · Google 앱 → 설정 → 음성 → 언어에 중국어(중국 대륙)를 추가해 주세요';
+  if (m === 'unavailable' && NATIVE) return '이 폰에서 음성 인식 서비스를 찾지 못했어요 · Google 앱이 켜져 있는지 확인해 주세요';
   if (m === 'not-allowed') return DICTATION ? '마이크 권한이 꺼져 있어요 · 페이지 권한 메뉴에서 받아쓰기를 허용해 주세요'
     : matchMedia('(display-mode: standalone)').matches ? '마이크가 막혀 있어요 · 앱 아이콘 길게 누르기 → 앱 정보 → 권한에서 마이크를 허용해 주세요'
     : '마이크가 막혀 있어요 · 주소창 왼쪽 아이콘 → 권한에서 마이크를 허용해 주세요';
@@ -222,9 +254,20 @@ function score(target, heard) {
 
 // ---------- state ----------
 function fresh() { return { cards: {}, intro: {}, stars: {}, wrong: {}, days: {}, offset: 0, newPerDay: 3, shortSeen: {} }; }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} syncWidget(); }
+// 안드로이드 홈 위젯에 공부한 날 목록과 홈 스티커를 넘긴다 (연속 일수·오늘 여부는 위젯이 직접 계산)
+function syncWidget() {
+  if (!NATIVE?.updateWidget || !st) return;
+  const done = Object.keys(st.days).filter(d => st.days[d]?.done).map(Number);
+  try { NATIVE.updateWidget(JSON.stringify({ done, sticker: stickers.home || null })); } catch (e) {}
+}
+// 데이터가 바뀌어 없어진 단어·문법 기록은 지운다 (없는 id를 만나면 화면이 멈춘다)
+function prune() {
+  const ok = k => { const [kind, ref] = k.split(':'); return kind === 'w' ? !!W[ref] : kind === 'g' ? !!G[ref] : false; };
+  for (const m of [st.cards, st.intro, st.stars, st.wrong]) for (const k of Object.keys(m)) if (!ok(k)) delete m[k];
+}
 function load() {
-  try { const raw = JSON.parse(localStorage.getItem(KEY)); if (raw && raw.cards) { st = Object.assign(fresh(), raw); return; } } catch (e) {}
+  try { const raw = JSON.parse(localStorage.getItem(KEY)); if (raw && raw.cards) { st = Object.assign(fresh(), raw); prune(); return; } } catch (e) {}
   st = fresh(); seed(); save();
 }
 
@@ -280,7 +323,7 @@ function gradeCard(id, g) {
     c.step = Math.max(0, c.step - 2); c.lapses++; c.miss++;
     c.due = td + 1;
   } else {
-    if (g >= 3) c.step++;                     // 어렵게 맞히면(느림) 같은 단계 반복
+    if (g >= 3 || c.lg === 2) c.step++;       // 어렵게 맞히면(느림) 같은 단계 한 번 더, 두 번 연속이면 넘어감
     c.miss = Math.max(0, (c.miss || 0) - 0.34);
     const base = c.step < LADDER.length ? LADDER[c.step] : Math.max(LADDER[LADDER.length - 1], FSRS.interval(c.s));
     c.due = td + Math.max(1, Math.round(base * missFactor(c)));
@@ -387,12 +430,13 @@ function startSession(steps, practice) {
   pushNav('session');
   S = { steps, i: 0, start: Date.now(), mark: Date.now(), ok: 0, n: 0, recOk: 0, recN: 0, newN: 0, practice: !!practice, q: null, done: null };
   S.hadRev = steps.some(s => s.rev);
+  S.day = today(); // 자정을 넘겨 끝나도 시작한 날의 공부로 기록
   enterStep();
 }
 // 학습 시간·정답 기록. 복습을 다 끝냈으면 그날은 공부한 걸로 친다.
 function recordDay(markDone) {
   if (!S || S.practice) return;
-  const td = today(), now = Date.now();
+  const td = S.day ?? today(), now = Date.now();
   const d = st.days[td] || { sec: 0, ok: 0, n: 0, done: false };
   d.sec += Math.min(900, Math.round((now - S.mark) / 1000));
   d.ok += S.ok - S.recOk; d.n += S.n - S.recN;
@@ -424,14 +468,20 @@ function enterStep() {
 }
 // 오답 보기: 비슷한 급수·길이의 단어, 이미 배운 단어 우선. 뜻이 겹치는 단어는 빼서 정답이 둘이 되지 않게
 const senses = x => x.ko.split(/[,，/]/).map(s => s.replace(/[()~·\s]/g, '')).filter(Boolean);
+// listen: 소리만 듣고 고르므로 발음이 같은 단어(他/她/它)는 빼고, 같은 글자의 다른 단어(还 hái/huán)는 모든 유형에서 뺀다
+const pyKey = x => x.py.toLowerCase().replace(/[\s']/g, '');
 function options(w, mode) {
   const f = x => (mode === 'ko' ? x.ko : x.hz);
   const mine = new Set(senses(w));
-  const pool = shuffle(D.words.filter(x => x.id !== w.id && f(x) !== f(w) && Math.abs(x.lv - w.lv) <= 1
-      && !senses(x).some(s => mine.has(s)) && !(mode !== 'ko' && (w.hz.includes(x.hz) || x.hz.includes(w.hz)))))
+  const seenLabel = new Set([f(w)]);
+  const pool = shuffle(D.words.filter(x => x.id !== w.id && x.hz !== w.hz && f(x) !== f(w) && Math.abs(x.lv - w.lv) <= 1
+      && !senses(x).some(s => mine.has(s)) && !(mode !== 'ko' && (w.hz.includes(x.hz) || x.hz.includes(w.hz)))
+      && !(mode === 'listen' && pyKey(x) === pyKey(w))))
     .sort((a, b) => (st.intro['w:' + b.id] != null) - (st.intro['w:' + a.id] != null)
       || Math.abs(f(a).length - f(w).length) - Math.abs(f(b).length - f(w).length));
-  return shuffle([w, ...pool.slice(0, 3)]).map(x => ({
+  // 뜻이 같은 오답(洗手间/厕所)이 둘 나오지 않게
+  const picks = pool.filter(x => !seenLabel.has(f(x)) && seenLabel.add(f(x))).slice(0, 3);
+  return shuffle([w, ...picks]).map(x => ({
     id: x.id, hz: x.hz, label: f(x),
     sub: mode === 'ko' ? `${x.hz} · ${x.py}` : `${x.py} · ${x.ko}`,
   }));
@@ -440,7 +490,7 @@ function prepQuiz(step) {
   const [kind, ref] = step.id.split(':');
   Object.assign(S.q, { kind, ref, type: step.type });
   if (step.type === 'recog') S.q.opts = options(W[ref], 'ko');
-  if (step.type === 'listen' || step.type === 'cloze') S.q.opts = options(W[ref], 'hz');
+  if (step.type === 'listen' || step.type === 'cloze') S.q.opts = options(W[ref], step.type === 'listen' ? 'listen' : 'hz');
   if (step.type === 'order') {
     const n = G[ref].order.tiles.length;
     let idx;
@@ -460,7 +510,7 @@ function resolve(correct) {
   // 오늘 처음 배운 카드는 채점하지 않음(내일 1단계 복습), 복습 카드만 단계 이동
   if (!S.practice && !step.practice && !step.fresh) {
     const ms = Date.now() - q.t0;
-    const slow = q.type === 'write' ? 40000 : q.type === 'speak' || q.type === 'order' ? 15000 : 9000;
+    const slow = q.type === 'write' ? 40000 : q.type === 'speak' ? 25000 : q.type === 'order' ? 15000 : q.type === 'cloze' ? 12000 : 9000;
     gradeCard(step.id, q.force ?? (!correct ? 1 : ms > slow ? 2 : 3));
   }
   if (!correct) {
@@ -478,6 +528,7 @@ function resolve(correct) {
   }
   save();
   render();
+  stopAudio();
   if (q.kind === 'w') { const w = W[q.ref]; say(q.type === 'cloze' || q.type === 'speak' ? w.ex.hz : w.hz); }
   else say(G[q.ref].order.tiles.join(''));
 }
@@ -496,7 +547,9 @@ function mountWriter() {
   if (!row || !hasWriter()) return;
   // 칸 크기는 화면 너비에 맞춘다 (S24 같은 360px 폭에서도 한 줄에 들어가게)
   const chars = [...parts(W[q.ref].hz).join('')], gap = 10;
-  const size = Math.floor(Math.min(220, (row.clientWidth - gap * (chars.length - 1)) / chars.length));
+  // 3글자 이상은 한 줄에 2칸씩 두 줄로 (4칸을 한 줄에 넣으면 73px라 손으로 쓰기 어렵다)
+  const per = Math.min(chars.length, 2);
+  const size = Math.floor(Math.min(220, (row.clientWidth - gap * (per - 1)) / per));
   [...row.children].forEach(b => { b.style.width = b.style.height = size + 'px'; });
   q.writers = chars.map((ch, i) => HanziWriter.create(row.children[i], ch, {
     width: size - 4, height: size - 4, padding: 8,
@@ -957,6 +1010,7 @@ const ACT = {
       q.tries = (q.tries || 0) + 1;
       render();
     } catch (e) {
+      if (S?.q !== q) return;
       q.live = false; render();
       toast(micError(e));
     }
@@ -997,14 +1051,14 @@ const ACT = {
       const alts = await hear();
       const best = alts.reduce((m, a) => Math.max(m, score(line.hz, a)), 0);
       out.innerHTML = alts.length ? `<b>${best}점</b> ${best >= 80 ? '👏 좋아요' : '💪 한 번 더'} · <span class="zh">${esc(alts[0])}</span>` : '잘 안 들렸어요';
-    } catch (e) { out.textContent = micError(e); }
+    } catch (e) { if (S?.q === q) out.textContent = micError(e); }
     el.classList.remove('live');
   },
   newPer: el => { st.newPerDay = +el.dataset.v; save(); render(); },
   rmSticker: el => {
     delete stickers[el.dataset.v];
     try { localStorage.setItem(SKEY, JSON.stringify(stickers)); } catch (e) {}
-    render(); toast('스티커를 뗐어요');
+    syncWidget(); render(); toast('스티커를 뗐어요');
   },
 };
 document.addEventListener('click', e => {
@@ -1028,5 +1082,6 @@ document.addEventListener('change', e => {
 });
 
 load();
+syncWidget();
 render();
 })();
